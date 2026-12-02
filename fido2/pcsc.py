@@ -44,6 +44,7 @@ from .utils import LOG_LEVEL_TRAFFIC
 
 AID_FIDO = b"\xa0\x00\x00\x06\x47\x2f\x00\x01"
 SW_SUCCESS = (0x90, 0x00)
+SW_WRONG_P1P2 = (0x6A, 0x86)
 SW_UPDATE = (0x91, 0x00)
 SW1_MORE_DATA = 0x61
 
@@ -197,6 +198,13 @@ class CtapPcscDevice(CtapDevice):
         # NFCCTAP_MSG
         p1 = 0x80 if self.use_nfcctap_getresponse else 0x00
         resp, sw1, sw2 = self._chain_apdus(0x80, 0x10, p1, 0x00, data)
+        if p1 == 0x80 and (sw1, sw2) == SW_WRONG_P1P2:
+            # Some authenticators (e.g. IDEMIA FIDO cards) reject P1=0x80
+            # ("supports NFCCTAP_GETRESPONSE") but accept P1=0x00. Retry, and
+            # keep using 0x00 for this device.
+            logger.debug("NFCCTAP_MSG P1=0x80 rejected, retrying with P1=0x00")
+            self.use_nfcctap_getresponse = False
+            resp, sw1, sw2 = self._chain_apdus(0x80, 0x10, 0x00, 0x00, data)
         last_ka = None
 
         # NFCCTAP_GETRESPONSE

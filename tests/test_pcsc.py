@@ -27,7 +27,7 @@
 from unittest import mock
 
 import pytest
-from fido2.hid import CTAPHID
+from fido2.hid import CAPABILITY, CTAPHID
 from fido2.pcsc import CtapPcscDevice
 
 CtapPcscDevice: type
@@ -86,3 +86,39 @@ def test_pcsc_call_version_1():
     dev = CtapPcscDevice(connection, "Mock")
 
     assert dev.version == 1
+
+
+def test_pcsc_cbor_retries_without_getresponse():
+    # Some cards (IDEMIA FIDO badges) reject NFCCTAP_MSG with P1=0x80 (6A86)
+    # but answer it with P1=0x00.
+    connection = mock.Mock()
+    connection.transmit.side_effect = [
+        (b"U2F_V2", 0x90, 0x00),
+        (b"", 0x6A, 0x86),
+        (b"", 0x90, 0x00),
+    ]
+
+    dev = CtapPcscDevice(connection, "Mock")
+
+    connection.transmit.assert_called_with(
+        [0x80, 0x10, 0x00, 0x00, 0x01, 0x04, 0x00], None
+    )
+    assert CAPABILITY.CBOR in dev.capabilities
+    assert dev.version == 2
+    assert dev.use_nfcctap_getresponse is False
+
+
+def test_pcsc_cbor_probe_u2f_only():
+    connection = mock.Mock()
+    connection.transmit.side_effect = [
+        (b"U2F_V2", 0x90, 0x00),
+        (b"", 0x6D, 0x00),
+    ]
+
+    dev = CtapPcscDevice(connection, "Mock")
+
+    # Only 6A86 triggers the P1=0x00 retry
+    assert connection.transmit.call_count == 2
+    assert CAPABILITY.CBOR not in dev.capabilities
+    assert dev.version == 1
+    assert dev.use_nfcctap_getresponse is True
